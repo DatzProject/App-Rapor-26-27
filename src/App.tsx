@@ -651,7 +651,7 @@ const hitungNilai = (row: RowData, headerRow: RowData) => {
     const pembagi = cols.filter(
       (c) => String(headerRow[c] ?? "").trim() !== "-"
     ).length;
-    return pembagi === 0 ? "" : Math.round(jumlah / pembagi);
+    return pembagi === 0 ? "" : round2(jumlah / pembagi);
   };
 
   const tp = rataGrup(TP_COLS); // Data20 (kolom T)
