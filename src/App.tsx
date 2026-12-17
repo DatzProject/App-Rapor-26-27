@@ -58,7 +58,7 @@ interface KehadiranData {
 }
 
 const endpoint =
-  "https://script.google.com/macros/s/AKfycbwlimNw-GpbjKZThVxK_3Z3r4jNGykIIlN7p43TSDamARjqoN9oQSrxk7uqBal031s2/exec";
+  "https://script.google.com/macros/s/AKfycbwXQbb0ArGw9X6_GitjLwceeK8K6OvMY6wKv-vSkX8oOhmqe5YgFZLK_N97l3QXHaGZ/exec";
 
 const throttle = (func: Function, delay: number) => {
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -621,8 +621,105 @@ const useRekapData = () => {
   return context;
 };
 
+// ===== HITUNG NILAI OTOMATIS (meniru formula Excel T, U, W) =====
+const TP_COLS = [
+  "Data5",
+  "Data6",
+  "Data7",
+  "Data8",
+  "Data9",
+  "Data10",
+  "Data11",
+  "Data12",
+  "Data13",
+  "Data14",
+];
+const SLM_COLS = ["Data15", "Data16", "Data17", "Data18", "Data19"];
+
+const isFilled = (v: any) =>
+  v !== undefined && v !== null && String(v).trim() !== "";
+const toNum = (v: any) => {
+  const n = parseFloat(String(v ?? "").replace(",", "."));
+  return isNaN(n) ? 0 : n;
+};
+const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+const hitungNilai = (row: RowData, headerRow: RowData) => {
+  const rataGrup = (cols: string[]): number | "" => {
+    if (!cols.some((c) => isFilled(row[c]))) return "";
+    const jumlah = cols.reduce((s, c) => s + toNum(row[c]), 0);
+    const pembagi = cols.filter(
+      (c) => String(headerRow[c] ?? "").trim() !== "-"
+    ).length;
+    return pembagi === 0 ? "" : Math.round(jumlah / pembagi);
+  };
+
+  const tp = rataGrup(TP_COLS); // Data20 (kolom T)
+  const slm = rataGrup(SLM_COLS); // Data21 (kolom U)
+  const sas = isFilled(row.Data22) ? toNum(row.Data22) : ""; // kolom V
+
+  let murni: number | "" = "";
+  if (!(tp === "" && slm === "" && sas === "")) {
+    murni = round2(
+      (Number(tp || 0) + Number(slm || 0) + Number(sas || 0) * 2) / 4
+    );
+  }
+
+  return { Data20: tp, Data21: slm, Data23: murni } as {
+    [k: string]: number | "";
+  };
+};
+
+// ===== NILAI RAPOR (meniru formula LET di kolom X) =====
+const hitungRapor = (
+  murni: number | "",
+  semuaMurni: number[],
+  kkm: number
+): number | "" => {
+  if (murni === "" || isNaN(kkm) || semuaMurni.length === 0) return "";
+
+  // IF(COUNTIF(W, "<"&KKM)=0, W3, ...)
+  if (!semuaMurni.some((v) => v < kkm)) return Math.round(murni);
+
+  const minKelas = Math.min(...semuaMurni);
+  let hasil: number;
+
+  if (murni < kkm - 15) {
+    hasil = Math.max(
+      kkm + 1,
+      Math.min(kkm + 2, kkm + 1 + (murni - minKelas) / (kkm - 15 - minKelas))
+    );
+  } else if (murni <= kkm - 1) {
+    hasil = Math.max(
+      kkm + 3,
+      Math.min(kkm + 4, kkm + 3 + (murni - (kkm - 15)) / 14)
+    );
+  } else if (murni <= kkm + 11) {
+    hasil = Math.max(
+      kkm + 5,
+      Math.min(kkm + 12, kkm + 5 + ((murni - kkm) * 7) / 11)
+    );
+  } else {
+    hasil = murni;
+  }
+  return Math.round(hasil);
+};
+
+// ===== RANKING (meniru =IFERROR(RANK(W3,$W$3:W$53,0),"")) =====
+const hitungRanking = (
+  murni: number | "",
+  semuaMurni: number[]
+): number | "" => {
+  if (murni === "" || semuaMurni.length === 0) return "";
+  return semuaMurni.filter((v) => v > murni).length + 1;
+};
+
 const InputNilai = () => {
-  const { availableSheets, refreshRekapData } = useRekapData();
+  const {
+    availableSheets,
+    refreshRekapData,
+    schoolData: schoolCtx,
+  } = useRekapData();
   const [data, setData] = useState<RowData[]>([]);
   const [changedRows, setChangedRows] = useState<Set<number>>(new Set());
   const [loading, setLoading] = useState(false);
@@ -840,7 +937,7 @@ const InputNilai = () => {
   };
 
   const handleSaveAll = async () => {
-    if (changedRows.size === 0) {
+    if (rowsPending.size === 0) {
       alert("No changes to save!");
       return;
     }
@@ -849,9 +946,13 @@ const InputNilai = () => {
 
     const updates: Array<{ rowIndex: number; values: string[] }> = [];
 
-    changedRows.forEach((rowIndex) => {
+    rowsPending.forEach((rowIndex) => {
       const rowData = data[rowIndex + 1];
-      const values = headers.map((header) => rowData[header] || "");
+      const values = headers.map((header) =>
+        header === "Data23" || header === "Data24" || header === "Data25"
+          ? getCellValue(rowData, header)
+          : rowData[header] || ""
+      );
 
       // ✅ PERBAIKAN: Gunakan rowMapping untuk mendapatkan row index asli di sheet
       const originalRowIndex = rowMapping[rowIndex];
@@ -1645,10 +1746,7 @@ const InputNilai = () => {
         pdfHeaders.forEach((header, idx) => {
           const x = colPositions[idx + 1];
           const w = colWidths[idx + 1];
-          const value =
-            row[header] !== undefined && row[header] !== null
-              ? String(row[header])
-              : "";
+          const value = getCellValue(row, header);
           const isNama = header === "Data4";
 
           doc.text(
@@ -2186,6 +2284,42 @@ const InputNilai = () => {
 
   const actualData = data.slice(1);
 
+  // KKM dari Data Sekolah + semua nilai murni kelas (untuk hitung nilai rapor)
+  const kkm = parseFloat(String(schoolCtx?.nilaiKKM ?? "").replace(",", "."));
+  const semuaMurni = actualData
+    .map((r) => hitungNilai(r, data[0]).Data23)
+    .filter((v) => v !== "") as number[];
+
+  const getCellValue = (row: RowData, header: string): string => {
+    if (header === "Data20" || header === "Data21" || header === "Data23") {
+      const calc = hitungNilai(row, data[0]);
+      return String(calc[header] ?? "");
+    }
+    if (header === "Data24") {
+      // Jika KKM belum termuat, tampilkan nilai dari Sheet apa adanya
+      if (isNaN(kkm)) return String(row.Data24 ?? "");
+      const murni = hitungNilai(row, data[0]).Data23;
+      return String(hitungRapor(murni, semuaMurni, kkm));
+    }
+    if (header === "Data25") {
+      const murni = hitungNilai(row, data[0]).Data23;
+      return String(hitungRanking(murni, semuaMurni));
+    }
+    return String(row[header] ?? "");
+  };
+
+  // Baris yang perlu disimpan: yang diedit + yang nilai murni/rapornya beda dengan Sheet
+  const rowsPending = new Set<number>(changedRows);
+  actualData.forEach((r, i) => {
+    if (
+      String(r.Data23 ?? "") !== getCellValue(r, "Data23") ||
+      String(r.Data24 ?? "") !== getCellValue(r, "Data24") ||
+      String(r.Data25 ?? "") !== getCellValue(r, "Data25")
+    ) {
+      rowsPending.add(i);
+    }
+  });
+
   // Kolom yang bisa dijadikan acuan sortir: Nama + kolom readonly (NILAI_RAPOR, RANKING, dst)
   const sortableHeaders = visibleHeaders.filter(
     (h) => h === "Data4" || readOnlyHeaders.has(h)
@@ -2197,8 +2331,8 @@ const InputNilai = () => {
     if (!sortColumn) return indexed;
 
     return [...indexed].sort((a, b) => {
-      const valA = String(a.row[sortColumn] ?? "").trim();
-      const valB = String(b.row[sortColumn] ?? "").trim();
+      const valA = getCellValue(a.row, sortColumn).trim();
+      const valB = getCellValue(b.row, sortColumn).trim();
 
       const numA = parseFloat(valA.replace(",", "."));
       const numB = parseFloat(valB.replace(",", "."));
@@ -2410,7 +2544,7 @@ const InputNilai = () => {
               fontSize: "12px",
             }}
           >
-            💾 Simpan ({changedRows.size})
+            💾 Simpan ({rowsPending.size})
           </button>
           <button
             onClick={() => {
@@ -2761,7 +2895,7 @@ const InputNilai = () => {
                             textAlign: header === "Data4" ? "left" : "center",
                           }}
                         >
-                          {row[header] || ""}
+                          {getCellValue(row, header)}
                         </div>
                       ) : (
                         <input
