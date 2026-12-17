@@ -10969,7 +10969,8 @@ const PreviewRaporModal: React.FC<{
 
   const kelas =
     kelasFromSekolah !== "-" ? kelasFromSekolah : rowData?.Data2 || "-";
-  const namaOrtu = rowData?.Data5 || "-";
+  const ortuRaw = String(rowData?.Data5 ?? "").trim();
+  const namaOrtu = ortuRaw === "-" ? "" : ortuRaw;
   const [nisn, setNisn] = React.useState("-");
 
   React.useEffect(() => {
@@ -11514,7 +11515,7 @@ const PreviewRaporModal: React.FC<{
               {/* Baris 1: Ortu (kiri) dan Guru (kanan) */}
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 {/* Ortu */}
-                <div style={{ textAlign: "center", minWidth: "150px" }}>
+                <div style={{ textAlign: "center" }}>
                   <div>Mengetahui :</div>
                   <div>Orang Tua / Wali,</div>
                   <div style={{ height: "54px" }} />
@@ -12610,7 +12611,8 @@ const RekapNilai = () => {
       } catch (e) {
         console.warn("Gagal fetch kelas dari sekolahData:", e);
       }
-      const namaOrtu = rowData.Data5 || "-";
+      const ortuRaw = String(rowData.Data5 ?? "").trim();
+      const namaOrtu = ortuRaw === "-" ? "" : ortuRaw;
 
       // Ambil NISN dari cache
       let nisn = "-";
@@ -13179,7 +13181,14 @@ const RekapNilai = () => {
 
       doc.text("Mengetahui :", leftColTTD, ttdY + 10);
       doc.text("Orang Tua / Wali,", leftColTTD, ttdY + 15);
-      doc.text(namaOrtu || "_______________", leftColTTD, ttdY + 40);
+      if (namaOrtu) {
+        doc.text(namaOrtu, leftColTTD, ttdY + 40);
+      } else {
+        // Nama kosong: garis sepanjang tulisan "Orang Tua / Wali,"
+        const lebarGaris = doc.getTextWidth("Orang Tua / Wali,");
+        doc.setLineWidth(0.3);
+        doc.line(leftColTTD, ttdY + 40, leftColTTD + lebarGaris, ttdY + 40);
+      }
 
       doc.setFontSize(10);
       doc.text("Wali Kelas,", rightColTTD, ttdY + 15);
