@@ -1778,6 +1778,17 @@ const InputNilai = () => {
       doc.text(`Total siswa: ${actualData.length}`, margin, currentY + 5);
 
       // ─── AMBIL DATA TP DARI INDEXEDDB ───
+      // Kode TP yang benar-benar tampil sebagai kolom di tabel nilai
+      const tpTampil = new Set<string>(
+        pdfHeaders
+          .filter((_, idx) => colCategories[idx] === "TP")
+          .map((h) =>
+            String(data[0][h] || "")
+              .replace(/[\u200B\u200C\u200D\uFEFF\s]/g, "")
+              .trim()
+          )
+      );
+
       let tpTableData: { tp: string; rincian: string; bab: string }[] = [];
       try {
         const mapelName = actualData[0]?.Data1 || "";
@@ -1820,7 +1831,9 @@ const InputNilai = () => {
                 .replace(/[\u200B\u200C\u200D\uFEFF]/g, "")
                 .trim(),
             }))
-            .filter((item: any) => item.tp && item.rincian)
+            .filter(
+              (item: any) => item.tp && item.rincian && tpTampil.has(item.tp)
+            )
             .sort((a: any, b: any) => {
               // Urutkan berdasarkan BAB dulu, lalu nomor TP
               const babA = parseFloat(a.bab) || 0;
