@@ -11645,6 +11645,7 @@ const RekapNilai = () => {
   const [previewSiswa, setPreviewSiswa] = useState<any>(null);
   const [isDownloadingAll, setIsDownloadingAll] = useState(false);
   const [isDownloadingExcel, setIsDownloadingExcel] = useState(false);
+  const [isDownloadingPiagam, setIsDownloadingPiagam] = useState(false);
   const [localSchoolData, setLocalSchoolData] = useState<SchoolData | null>(
     null
   );
@@ -12439,6 +12440,218 @@ const RekapNilai = () => {
   };
 
   const getSchoolData = () => localSchoolData || schoolData;
+  const downloadPiagamPDF = async () => {
+    // Siswa ranking 1-5, urut dari ranking 1
+    const juara = filteredData
+      .filter((row) => {
+        const r = parseInt(String(row.Data17));
+        return !isNaN(r) && r >= 1 && r <= 5;
+      })
+      .sort((a, b) => parseInt(a.Data17) - parseInt(b.Data17));
+
+    if (juara.length === 0) {
+      alert("⚠️ Belum ada siswa dengan ranking 1 sampai 5.");
+      return;
+    }
+
+    setIsDownloadingPiagam(true);
+
+    try {
+      // Data sekolah
+      let sekolah: SchoolData | null = localSchoolData || schoolData;
+      if (!sekolah || !sekolah.namaGuru) {
+        try {
+          const res = await fetch(`${endpoint}?action=schoolData`);
+          if (res.ok) {
+            const json = await res.json();
+            if (json.success && json.data?.length > 0) {
+              sekolah = json.data[0];
+              setLocalSchoolData(json.data[0]);
+            }
+          }
+        } catch (e) {
+          console.warn("Gagal fetch schoolData:", e);
+        }
+      }
+
+      // Logo Tut Wuri Handayani
+      let logoBase64 = "";
+      try {
+        const resLogo = await fetch("/logo-tutwurih.png");
+        const blob = await resLogo.blob();
+        logoBase64 = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result as string);
+          reader.readAsDataURL(blob);
+        });
+      } catch (e) {
+        console.warn("Gagal load logo:", e);
+      }
+
+      // Tanda tangan wali kelas
+      let ttdGuru = "";
+      try {
+        if (sekolah?.ttdGuru)
+          ttdGuru = await compressImageToBase64(sekolah.ttdGuru, 800, 1.0);
+      } catch (e) {
+        console.warn("Gagal load TTD:", e);
+      }
+
+      const doc = new jsPDF({
+        orientation: "landscape",
+        unit: "mm",
+        format: "a4",
+      });
+      const pageW = 297;
+      const pageH = 210;
+      const cx = pageW / 2;
+      const terbilang = ["", "Satu", "Dua", "Tiga", "Empat", "Lima"];
+
+      juara.forEach((row, idx) => {
+        if (idx > 0) doc.addPage();
+
+        const nama = String(row.Data1 || "").toUpperCase();
+        const kelas = String(row.Data2 || "");
+        const ranking = parseInt(String(row.Data17));
+
+        // ─── BORDER ───
+        doc.setDrawColor(21, 101, 192);
+        doc.setLineWidth(2);
+        doc.rect(8, 8, pageW - 16, pageH - 16);
+        doc.setDrawColor(218, 165, 32);
+        doc.setLineWidth(0.8);
+        doc.rect(12, 12, pageW - 24, pageH - 24);
+
+        // ─── LOGO ───
+        let y = 20;
+        if (logoBase64) {
+          try {
+            doc.addImage(logoBase64, "PNG", cx - 11, y, 22, 22);
+          } catch (e) {
+            console.warn("Gagal tambah logo:", e);
+          }
+        }
+
+        // ─── JUDUL ───
+        y += 34;
+        doc.setTextColor(21, 101, 192);
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(32);
+        doc.text("PIAGAM PENGHARGAAN", cx, y, { align: "center" });
+
+        y += 8;
+        doc.setTextColor(0, 0, 0);
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(12);
+        doc.text(sekolah?.namaSekolah || "", cx, y, { align: "center" });
+
+        // ─── DIBERIKAN KEPADA ───
+        y += 14;
+        doc.setFontSize(13);
+        doc.text("Diberikan kepada:", cx, y, { align: "center" });
+
+        // ─── NAMA SISWA (otomatis mengecil jika panjang) ───
+        y += 15;
+        let namaSize = 30;
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(namaSize);
+        while (doc.getTextWidth(nama) > pageW - 60 && namaSize > 14) {
+          namaSize -= 1;
+          doc.setFontSize(namaSize);
+        }
+        doc.setTextColor(183, 28, 28);
+        doc.text(nama, cx, y, { align: "center" });
+        const namaW = doc.getTextWidth(nama);
+        doc.setDrawColor(0);
+        doc.setLineWidth(0.4);
+        doc.line(cx - namaW / 2, y + 2, cx + namaW / 2, y + 2);
+
+        // ─── KETERANGAN ───
+        y += 13;
+        doc.setTextColor(0, 0, 0);
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(13);
+        doc.text(`Kelas ${kelas}`, cx, y, { align: "center" });
+
+        y += 11;
+        doc.text("Atas prestasinya yang telah meraih", cx, y, {
+          align: "center",
+        });
+
+        y += 12;
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(22);
+        doc.setTextColor(21, 101, 192);
+        doc.text(`RANKING ${ranking} (${terbilang[ranking]})`, cx, y, {
+          align: "center",
+        });
+
+        y += 10;
+        doc.setTextColor(0, 0, 0);
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(13);
+        doc.text(
+          `Semester ${selectedSemester} Tahun Pelajaran ${
+            sekolah?.tahunPelajaran || ""
+          }`,
+          cx,
+          y,
+          { align: "center" }
+        );
+
+        // ─── TANDA TANGAN (Wali Kelas saja) ───
+        const ttdY = 152;
+
+        doc.setFont("helvetica", "normal");
+        doc.setTextColor(0, 0, 0);
+        doc.setFontSize(10);
+        if (sekolah?.tanggalRapor) {
+          doc.text(`Bungeng, ${sekolah.tanggalRapor}`, cx, ttdY - 5, {
+            align: "center",
+          });
+        }
+        doc.text("Wali Kelas,", cx, ttdY, { align: "center" });
+
+        if (ttdGuru) {
+          try {
+            doc.addImage(ttdGuru, "JPEG", cx - 20, ttdY + 2, 40, 20);
+          } catch (e) {}
+        }
+
+        const namaGuru = sekolah?.namaGuru || "_______________";
+        doc.setFont("helvetica", "bold");
+        doc.text(namaGuru, cx, ttdY + 27, { align: "center" });
+
+        doc.setLineWidth(0.3);
+        const wG = doc.getTextWidth(namaGuru);
+        doc.line(cx - wG / 2, ttdY + 28, cx + wG / 2, ttdY + 28);
+
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(9);
+        doc.text(
+          `NIP. ${sekolah?.nipGuru || "_______________"}`,
+          cx,
+          ttdY + 33,
+          {
+            align: "center",
+          }
+        );
+      });
+
+      const fileName =
+        selectedKelas === "ALL"
+          ? `Piagam_Ranking_Sem${selectedSemester}.pdf`
+          : `Piagam_Ranking_Kelas${selectedKelas}_Sem${selectedSemester}.pdf`;
+      doc.save(fileName);
+    } catch (err) {
+      alert(
+        "❌ Gagal membuat piagam: " +
+          (err instanceof Error ? err.message : "Unknown error")
+      );
+    } finally {
+      setIsDownloadingPiagam(false);
+    }
+  };
 
   const downloadSampulPDF = async (rowData: any) => {
     const namaSiswa = rowData.Data1 || "-";
@@ -13530,6 +13743,32 @@ const RekapNilai = () => {
           {isDownloadingExcel
             ? "⏳ Membuat Excel..."
             : `📗 Download Rekap Excel (${filteredData.length} siswa)`}
+        </button>
+      </div>
+      <div style={{ textAlign: "center", marginBottom: "15px" }}>
+        <button
+          onClick={downloadPiagamPDF}
+          disabled={isDownloadingPiagam || filteredData.length === 0}
+          style={{
+            padding: "12px 24px",
+            backgroundColor:
+              isDownloadingPiagam || filteredData.length === 0
+                ? "#ccc"
+                : "#FFA000",
+            color: "white",
+            border: "none",
+            borderRadius: "4px",
+            cursor:
+              isDownloadingPiagam || filteredData.length === 0
+                ? "not-allowed"
+                : "pointer",
+            fontWeight: "bold",
+            fontSize: "14px",
+          }}
+        >
+          {isDownloadingPiagam
+            ? "⏳ Membuat Piagam..."
+            : "🏆 Download Piagam Ranking 1-5"}
         </button>
       </div>
       <div
